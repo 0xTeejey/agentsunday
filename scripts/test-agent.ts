@@ -1,9 +1,18 @@
 import { accountFromPrivateKey, createX402Fetch } from "@lucid-agents/payments";
 
-const baseUrl = process.env.AGENT_URL ?? "http://localhost:8787";
+const baseUrl = (() => {
+  const raw = process.env.AGENT_URL ?? "http://localhost:8787";
+  try {
+    const url = new URL(raw);
+    // 0.0.0.0 is only a bind address; use localhost for requests.
+    if (url.hostname === "0.0.0.0") url.hostname = "localhost";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return "http://localhost:8787";
+  }
+})();
 const topic = process.env.TEST_TOPIC ?? "Test topic from script";
 const manifestUrl = `${baseUrl}/.well-known/agent.json`;
-const priceUrl = `${baseUrl}/entrypoints/price/invoke`;
 const brainstormUrl = `${baseUrl}/entrypoints/brainstorm/invoke`;
 const paymentKey =
   process.env.CLIENT_PRIVATE_KEY ?? process.env.PRIVATE_KEY ?? "";
@@ -58,16 +67,13 @@ async function main() {
     }
   }
 
-  console.log("Fetching price entrypoint...");
-  const priceRes = await fetch(priceUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ input: {} }),
-  });
-  console.log("Price status:", priceRes.status);
-  console.log("Price body:", await readJson(priceRes));
+  console.log("Fetching manifest for pricing...");
+  const manifestRes = await fetch(manifestUrl);
+  const manifest = await readJson(manifestRes);
+  const price =
+    manifest?.entrypoints?.brainstorm?.pricing?.invoke ??
+    manifest?.entrypoints?.brainstorm?.pricing?.stream;
+  console.log("Brainstorm price (manifest):", price ?? "unknown");
 
   console.log("Calling brainstorm (paid) entrypoint...");
   await fetchWithPayment.preconnect?.();

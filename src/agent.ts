@@ -136,22 +136,4 @@ addEntrypoint({
   },
 });
 
-addEntrypoint({
-  key: "price",
-  description:
-    "Return the current per-call price in DREAMS. This is Calc's tut basically!",
-  output: z.object({
-    price: z.string(),
-    currency: z.literal("DREAMS"),
-  }),
-  async handler() {
-    return {
-      output: {
-        price: PER_CALL_PRICE,
-        currency: "DREAMS",
-      },
-    };
-  },
-});
-
 export { app };

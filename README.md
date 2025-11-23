@@ -19,7 +19,6 @@ The dev command runs Bun in watch mode and serves at `http://localhost:8787`.
 ### Entrypoints
 
 - `brainstorm` – paid; input `{ topic: string }`; returns summary + 3 ideas. Uses Ax LLM when `OPENAI_API_KEY` is real; otherwise returns the deterministic fallback.
-- `price` – free; returns `{ price: "0.03", currency: "DREAMS" }`.
 
 ### Environment
 
@@ -43,11 +42,14 @@ See `.env.example` for all fields.
 ### Testing the paid flow locally
 
 ```sh
+CLIENT_PRIVATE_KEY=0xyourkey \
 OPENAI_API_KEY=sk-... \
 bun run test:agent
 ```
 
-The script starts the server if needed, hits `/entrypoints/price/invoke`, then calls `/entrypoints/brainstorm/invoke` with an x402-enabled fetch so the 0.03 DREAMS price is honored. Override defaults with `AGENT_URL` and `TEST_TOPIC`. Leaving `OPENAI_API_KEY` blank returns the fallback summary/ideas.
+The script starts the server if needed, reads `brainstorm` pricing from the manifest, then calls `/entrypoints/brainstorm/invoke` with an x402-enabled fetch so the 0.03 price is honored. Override defaults with `AGENT_URL` and `TEST_TOPIC`. Leaving `OPENAI_API_KEY` blank returns the fallback summary/ideas.
+
+Note: `AGENT_URL` must be reachable (e.g., `http://localhost:8787`). If you’re binding the server to `0.0.0.0`, still use `localhost` for client calls.
 
 ### Project structure
 
