@@ -1,54 +1,63 @@
 import { z } from "zod";
-import {
-  createAgentApp,
-  createAxLLMClient,
-  AgentKitConfig,
-} from "@lucid-dreams/agent-kit";
+import { Network, createAgent, createAxLLMClient } from "@lucid-agents/core";
+import { http } from "@lucid-agents/http";
+import { payments, paymentsFromEnv } from "@lucid-agents/payments";
+import { createAgentApp } from "@lucid-agents/hono";
 import { flow } from "@ax-llm/ax";
-
-/**
- * This example shows how to combine `createAxLLMClient` with a small AxFlow
- * pipeline. The flow creates a short summary for a topic and then follows up
- * with a handful of ideas the caller could explore next.
- *
- * Required environment variables:
- *   - OPENAI_API_KEY   (passed through to @ax-llm/ax)
- *   - PRIVATE_KEY      (used for x402 payments)
- */
 
 const PER_CALL_PRICE = "0.03";
 
-const configOverrides: AgentKitConfig = {
-  payments: {
-    facilitatorUrl:
-      (process.env.FACILITATOR_URL as any) ??
-      "https://facilitator.daydreams.systems",
-    payTo:
-      (process.env.PAY_TO as `0x${string}`) ??
-      "0xb308ed39d67D0d4BAe5BC2FAEF60c66BBb6AE429",
-    network: (process.env.NETWORK as any) ?? "base",
-    // Keep the paywall price aligned with the entrypoint price.
-    defaultPrice: PER_CALL_PRICE,
-  },
+const DEFAULT_FACILITATOR_URL = "https://facilitator.daydreams.systems";
+const DEFAULT_PAY_TO = "0xb308ed39d67D0d4BAe5BC2FAEF60c66BBb6AE429";
+const DEFAULT_NETWORK = "base";
+
+const sanitizedOpenAiKey = (() => {
+  const value = (process.env.OPENAI_API_KEY ?? "").trim();
+  return value && value !== "THIS-WILL-NOT-BE-USED" ? value : undefined;
+})();
+
+const payToAddress =
+  (process.env.PAYMENTS_RECEIVABLE_ADDRESS as `0x${string}` | undefined) ??
+  (process.env.PAY_TO as `0x${string}` | undefined) ??
+  DEFAULT_PAY_TO;
+
+const paymentsConfig = paymentsFromEnv({
+  facilitatorUrl: (process.env.FACILITATOR_URL ??
+    DEFAULT_FACILITATOR_URL) as `${string}://${string}`,
+  payTo: payToAddress,
+  network:
+    (process.env.NETWORK as Network | undefined) ??
+    (DEFAULT_NETWORK as Network),
+});
+
+const configOverrides = {
+  payments: paymentsConfig,
 };
 
+const runtime = await createAgent({
+  name: "ax-flow-agent",
+  version: "0.0.1",
+  description:
+    "Demonstrates driving an AxFlow pipeline through createAxLLMClient.",
+})
+  .use(http())
+  .use(payments())
+  .build(configOverrides);
+
+const { app, addEntrypoint } = await createAgentApp(runtime);
+
 const axClient = createAxLLMClient({
+  env: { ...process.env, OPENAI_API_KEY: sanitizedOpenAiKey },
   logger: {
     warn(message, error) {
       if (error) {
-        console.warn(`[examples] ${message}`, error);
+        console.warn(`[agent] ${message}`, error);
       } else {
-        console.warn(`[examples] ${message}`);
+        console.warn(`[agent] ${message}`);
       }
     },
   },
 });
-
-if (!axClient.isConfigured()) {
-  console.warn(
-    "[examples] Ax LLM provider not configured — the flow will fall back to scripted output."
-  );
-}
 
 const brainstormingFlow = flow<{ topic: string }>()
   .node(
@@ -72,35 +81,27 @@ const brainstormingFlow = flow<{ topic: string }>()
       : [],
   }));
 
-const { app, addEntrypoint } = createAgentApp(
-  {
-    name: "ax-flow-agent",
-    version: "0.0.1",
-    description:
-      "Demonstrates driving an AxFlow pipeline through createAxLLMClient.",
-  },
-  {
-    config: configOverrides,
-  }
-);
+const brainstormInput = z.object({
+  topic: z
+    .string()
+    .min(1, { message: "Provide a topic to analyse." })
+    .describe("High level topic to explore."),
+});
+
+const brainstormOutput = z.object({
+  summary: z.string(),
+  ideas: z.array(z.string()),
+});
 
 addEntrypoint({
   key: "brainstorm",
-  description:
-    "Strictly Vibe Coding",
-  input: z.object({
-    topic: z
-      .string()
-      .min(1, { message: "Provide a topic to analyse." })
-      .describe("High level topic to explore."),
-  }),
+  description: "Strictly Vibe Coding",
+  input: brainstormInput,
   price: PER_CALL_PRICE,
-  output: z.object({
-    summary: z.string(),
-    ideas: z.array(z.string()),
-  }),
+  output: brainstormOutput,
   async handler(ctx) {
-    const topic = String(ctx.input.topic ?? "").trim();
+    const input = ctx.input as z.infer<typeof brainstormInput>;
+    const topic = String(input.topic ?? "").trim();
     if (!topic) {
       throw new Error("Topic cannot be empty.");
     }
@@ -137,7 +138,8 @@ addEntrypoint({
 
 addEntrypoint({
   key: "price",
-  description: "Return the current per-call price in DREAMS. This is Calc's tut basically!",
+  description:
+    "Return the current per-call price in DREAMS. This is Calc's tut basically!",
   output: z.object({
     price: z.string(),
     currency: z.literal("DREAMS"),
